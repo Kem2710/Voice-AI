@@ -1,0 +1,103 @@
+# V8B: local production-mode rehearsal; do not expose to the Internet yet.
+services:
+  postgres:
+    image: cd2-local/postgres:v8b
+    container_name: call_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:?Missing DB_USER in backend/.env}
+      POSTGRES_PASSWORD: ${DB_PASS:?Missing DB_PASS in backend/.env}
+      POSTGRES_DB: ${DB_NAME:?Missing DB_NAME in backend/.env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks: [cd2_internal]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  n8n:
+    image: cd2-local/n8n:v8b
+    container_name: call_n8n
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:5678:5678'
+    environment:
+      GENERIC_TIMEZONE: Asia/Ho_Chi_Minh
+      TZ: Asia/Ho_Chi_Minh
+      N8N_SECURE_COOKIE: 'false'
+      N8N_DEFAULT_BINARY_DATA_MODE: filesystem
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks: [cd2_internal]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5678/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 45s
+
+  backend:
+    image: cd2-backend:v8a
+    container_name: cd2-backend-v8b
+    restart: unless-stopped
+    user: '${CD2_UID:?Use deploy/v8b.sh}:${CD2_GID:?Use deploy/v8b.sh}'
+    env_file:
+      - path: ./backend/.env
+        format: raw
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: '5432'
+      N8N_WEBHOOK_URL: http://n8n:5678/webhook/call-summary
+      N8N_WEBHOOK_QUALITY: http://n8n:5678/webhook/call-quality
+      N8N_WEBHOOK_COMPLAINT: http://n8n:5678/webhook/call-complaint
+      N8N_WEBHOOK_LEAD: http://n8n:5678/webhook/call-lead
+      N8N_HEALTH_URL: http://n8n:5678/healthz
+      PUBLIC_BACKEND_URL: http://host.docker.internal:3001
+      FRONTEND_ORIGIN: http://localhost:3000
+      OAUTH_BACKEND_ORIGIN: http://localhost:3001
+    ports:
+      - '127.0.0.1:3001:3001'
+    volumes:
+      - type: bind
+        source: ./backend/uploads
+        target: /app/uploads
+        bind:
+          create_host_path: false
+    networks:
+      cd2_internal:
+        aliases: [host.docker.internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      n8n:
+        condition: service_healthy
+
+  frontend:
+    image: cd2-frontend:v8a
+    container_name: cd2-frontend-v8b
+    restart: unless-stopped
+    environment:
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+    ports:
+      - '127.0.0.1:3000:3000'
+    networks: [cd2_internal]
+    depends_on:
+      backend:
+        condition: service_healthy
+
+networks:
+  cd2_internal:
+    driver: bridge
+
+volumes:
+  pg_data:
+    external: true
+    name: cd2_pg_data
+  n8n_data:
+    external: true
+    name: cd2_n8n_data

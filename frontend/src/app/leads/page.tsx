@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LoadingSkeleton } from "@/components/UiState";
 import { useCallback, useEffect, useState } from "react";
 import { StageBadge } from "@/components/Badges";
 import { type Lead, fmtDate, getLeads } from "@/lib/api";
@@ -8,6 +9,7 @@ import { type Lead, fmtDate, getLeads } from "@/lib/api";
 export default function LeadsPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(() => {
     return getLeads()
@@ -17,7 +19,7 @@ export default function LeadsPage() {
       })
       .catch(() => {
         setError("Không kết nối được backend.");
-      });
+      }).finally(() => setLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -25,6 +27,8 @@ export default function LeadsPage() {
   }, [load]);
 
   const bar = (s: number) => (s >= 70 ? "bg-rose-500" : s >= 40 ? "bg-amber-500" : "bg-sky-500");
+
+  if (!loaded) return <LoadingSkeleton label="Đang tải khách tiềm năng…" />;
 
   return (
     <div className="space-y-6">

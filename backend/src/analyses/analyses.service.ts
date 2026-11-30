@@ -1,4 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import type { Actor } from '../auth/access.guard';
+import { validateCallback } from '../security/callback-validation';
+import { audioUrl } from '../calls/audio-access';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -21,19 +24,41 @@ export class AnalysesService {
 
   // Tạo 1 dòng analysis cho mỗi luồng được chọn rồi gọi webhook n8n tương ứng
   async dispatch(call: Call, flows: string[]) {
-    const base = this.config.get<string>('PUBLIC_BACKEND_URL');
     const selected = [...new Set(flows)].filter((f) => FLOWS.includes(f));
 
     for (const flow of selected) {
       const a = await this.repo.save(
         this.repo.create({ callId: call.id, flow, status: 'PROCESSING' }),
       );
+      await this.send(call, a);
+    }
+  }
+
+  async retry(callId: number, flow: string, actor: Actor) {
+    if (!FLOWS.includes(flow)) throw new BadRequestException('Luồng không hợp lệ.');
+    const { call, attempt } = await this.dataSource.transaction(async m => {
+      const call = await m.findOne(Call, { where: { id: callId, ...(actor.role === 'ADMIN' ? {} : { ownerId: actor.id }) }, lock: { mode: 'pessimistic_write' } });
+      if (!call) throw new NotFoundException('Không tìm thấy cuộc gọi.');
+      const latest = await m.findOne(Analysis, { where: { callId, flow }, order: { id: 'DESC' } });
+      if (!latest || latest.status !== 'FAILED') throw new ConflictException('Chỉ thử lại luồng thất bại.');
+      const attempt = await m.save(Analysis, m.create(Analysis, { callId, flow, status: 'PROCESSING' }));
+      return { call, attempt };
+    });
+    await this.send(call, attempt);
+    return { ok: true };
+  }
+
+  private async send(call: Call, a: Analysis) {
+      const flow = a.flow;
+      const base = this.config.get<string>('PUBLIC_BACKEND_URL');
       const key = `N8N_WEBHOOK_${flow.toUpperCase()}`;
       try {
         const url = this.config.get<string>(key);
         if (!url) throw new Error(`Thiếu biến ${key} trong .env`);
         const res = await fetch(url, {
           method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(25000),
           headers: {
             'Content-Type': 'application/json',
             'x-webhook-secret': this.config.get<string>('WEBHOOK_SECRET')!,
@@ -42,7 +67,7 @@ export class AnalysesService {
             callId: call.id,
             analysisId: a.id,
             flow,
-            audioUrl: `${base}/uploads/${call.audioFilename}`,
+            audioUrl: audioUrl(this.config, call.audioFilename),
             callbackUrl: `${base}/analyses/${a.id}/result`,
             failUrl: `${base}/analyses/${a.id}/fail`,
             customerName: call.customerName,
@@ -51,21 +76,25 @@ export class AnalysesService {
         });
         if (!res.ok) throw new Error(`n8n trả về HTTP ${res.status}`);
       } catch (e) {
-        a.status = 'FAILED';
-        a.error = `Không gọi được n8n: ${(e as Error).message}`;
-        await this.repo.save(a);
+        if (e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError')) return;
+        await this.markFailed(a.id, 'Không nhận được xác nhận từ n8n. Kiểm tra webhook hoặc thử lại.');
       }
-    }
   }
 
   // n8n gọi về khi xong: lưu JSON và ghi thêm vào bảng riêng (ticket, lead)
   async saveResult(id: number, p: Record<string, any>) {
     const a = await this.repo.findOneBy({ id });
     if (!a) throw new NotFoundException(`Không có analysis #${id}`);
+    p = validateCallback(a.flow, p);
 
     await this.dataSource.transaction(async (m) => {
+      await m.findOne(Call, { where: { id: a.callId }, lock: { mode: 'pessimistic_write' } });
+      const current = await m.findOne(Analysis, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      const latest = await m.findOne(Analysis, { where: { callId: a.callId, flow: a.flow }, order: { id: 'DESC' } });
+      if (current?.status !== 'PROCESSING' || latest?.id !== id) return;
       await m.update(Analysis, id, {
         status: 'DONE',
+        finishedAt: new Date(),
         result: p as any,
         error: null,
       });
@@ -102,61 +131,67 @@ export class AnalysesService {
   }
 
   async markFailed(id: number, error: string) {
-    await this.repo.update(id, { status: 'FAILED', error });
+    await this.repo.update({ id, status: 'PROCESSING' }, { status: 'FAILED', finishedAt: new Date(), error: String(error).slice(0, 500) });
     return { ok: true };
   }
 
-  list(callId?: number) {
-    return this.repo.find({
-      where: callId ? { callId } : {},
-      order: { createdAt: 'DESC' },
-      take: 200,
-    });
+  list(actor: Actor, callId?: number) {
+    const qb = this.repo.createQueryBuilder('a').innerJoin('a.call', 'c');
+    if (actor.role !== 'ADMIN') qb.andWhere('c."ownerId" = :ownerId', { ownerId: actor.id });
+    if (callId !== undefined) qb.andWhere('a."callId" = :callId', { callId });
+    else qb.andWhere('NOT EXISTS (SELECT 1 FROM analyses newer WHERE newer."callId" = a."callId" AND newer.flow = a.flow AND newer.id > a.id)');
+    return qb.orderBy('a.id', 'DESC').getMany();
   }
 
-  listTickets() {
-    return this.tickets.find({ order: { createdAt: 'DESC' } });
+  listTickets(actor: Actor) {
+    return this.tickets.find({ where: actor.role === 'ADMIN' ? {} : { call: { ownerId: actor.id } }, order: { createdAt: 'DESC' } });
   }
 
-  async updateTicket(id: number, b: { status?: string; escalated?: boolean }) {
+  async updateTicket(id: number, b: { status?: string; escalated?: boolean }, actor: Actor) {
+    const target = await this.tickets.findOne({ where: { id, ...(actor.role === 'ADMIN' ? {} : { call: { ownerId: actor.id } }) } });
+    if (!target) throw new NotFoundException();
     const patch: Partial<Ticket> = {};
     if (b.status && TICKET_STATUS.includes(b.status)) patch.status = b.status;
     if (typeof b.escalated === 'boolean') patch.escalated = b.escalated;
-    await this.tickets.update(id, patch);
+    if (Object.keys(patch).length) await this.tickets.update(id, patch);
     return this.tickets.findOneBy({ id });
   }
 
-  listLeads() {
-    return this.leads.find({ order: { score: 'DESC', createdAt: 'DESC' } });
+  listLeads(actor: Actor) {
+    return this.leads.find({ where: actor.role === 'ADMIN' ? {} : { call: { ownerId: actor.id } }, order: { score: 'DESC', createdAt: 'DESC' } });
   }
 
   // Số liệu cho dashboard
-  async stats() {
+  async stats(actor: Actor) {
+    const admin = actor.role === 'ADMIN';
+    const args = admin ? [] : [actor.id];
+    const own = admin ? 'TRUE' : '"ownerId" = $1';
+    const related = admin ? 'TRUE' : '"callId" IN (SELECT id FROM calls WHERE "ownerId" = $1)';
     const [calls] = await this.dataSource.query(
-      `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE status='DONE')::int AS done,
-              COUNT(*) FILTER (WHERE status='FAILED')::int AS failed
-       FROM calls`,
+      `WITH latest AS (SELECT DISTINCT ON ("callId", flow) "callId", status FROM analyses ORDER BY "callId", flow, id DESC),
+       states AS (SELECT c.id, CASE WHEN c.status IN ('PENDING','PROCESSING') OR EXISTS (SELECT 1 FROM latest a WHERE a."callId"=c.id AND a.status='PROCESSING') THEN 'PROCESSING'
+       WHEN c.status='FAILED' OR EXISTS (SELECT 1 FROM latest a WHERE a."callId"=c.id AND a.status='FAILED') THEN 'FAILED' ELSE 'DONE' END AS status FROM calls c WHERE ${own})
+       SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status='DONE')::int AS done, COUNT(*) FILTER (WHERE status='FAILED')::int AS failed FROM states`, args,
     );
     const sentiment = await this.dataSource.query(
-      `SELECT sentiment, COUNT(*)::int AS count FROM summaries GROUP BY sentiment`,
+      `SELECT sentiment, COUNT(*)::int AS count FROM summaries WHERE ${related} GROUP BY sentiment`, args,
     );
     const [quality] = await this.dataSource.query(
       `SELECT ROUND(AVG((result->>'score_total')::numeric), 1) AS avg
-       FROM analyses
+       FROM (SELECT DISTINCT ON ("callId", flow) * FROM analyses ORDER BY "callId", flow, id DESC) latest
        WHERE flow='quality' AND status='DONE'
-         AND (result->>'score_total') ~ '^[0-9.]+$'`,
+         AND (result->>'score_total') ~ '^[0-9]+([.][0-9]+)?$' AND ${related}`, args,
     );
     const tickets = await this.dataSource.query(
-      `SELECT status, COUNT(*)::int AS count FROM tickets GROUP BY status`,
+      `SELECT status, COUNT(*)::int AS count FROM tickets WHERE ${related} GROUP BY status`, args,
     );
     const leads = await this.dataSource.query(
-      `SELECT stage, COUNT(*)::int AS count FROM leads GROUP BY stage`,
+      `SELECT stage, COUNT(*)::int AS count FROM leads WHERE ${related} GROUP BY stage`, args,
     );
     const perDay = await this.dataSource.query(
       `SELECT to_char("createdAt" AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS day,
               COUNT(*)::int AS count
-       FROM calls GROUP BY 1 ORDER BY 1 DESC LIMIT 14`,
+       FROM calls WHERE ${own} GROUP BY 1 ORDER BY 1 DESC LIMIT 14`, args,
     );
     return {
       calls,

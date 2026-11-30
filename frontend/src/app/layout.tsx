@@ -1,28 +1,22 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import { Suspense } from "react";
-import Sidebar from "@/components/Sidebar";
+import AppShell from "@/components/AppShell";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin", "vietnamese"] });
+import "./ui-v7a.css";
+import { LoadingSkeleton } from "@/components/UiState";
 
 export const metadata: Metadata = {
-  title: "Voice AI & Call Automation",
-  description: "Phân tích cuộc gọi tự động bằng n8n + Gemini",
+  title: "Voice AI | Call Intelligence",
+  description: "Nền tảng phân tích và quản lý cuộc gọi bằng AI",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="vi">
-      <body className={`${inter.className} bg-slate-50 text-slate-900 antialiased`}>
-        <div className="flex min-h-screen flex-col md:flex-row">
-          <Suspense fallback={null}>
-            <Sidebar />
-          </Suspense>
-          <main className="min-w-0 flex-1 p-4 md:p-8">
-            <div className="mx-auto max-w-6xl">{children}</div>
-          </main>
-        </div>
+    <html lang="vi" suppressHydrationWarning>
+      <body>
+        <Suspense fallback={<main className="v7-auth-loading"><LoadingSkeleton label="Đang tải không gian làm việc…" /></main>}>
+          <AppShell>{children}</AppShell>
+        </Suspense>
       </body>
     </html>
   );

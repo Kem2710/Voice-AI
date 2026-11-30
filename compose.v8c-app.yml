@@ -1,0 +1,11 @@
+# V8C.2 only. Requires Compose with !reset support (user has v5.8.0).
+services:
+  backend:
+    environment:
+      FRONTEND_ORIGIN: http://localhost:8080
+      OAUTH_BACKEND_ORIGIN: http://localhost:8080/api
+    ports: !reset []
+  frontend:
+    image: cd2-frontend:v8c
+    ports: !reset []
+# n8n keeps its existing localhost-only editor port and callback alias.

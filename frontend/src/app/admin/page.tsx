@@ -1,0 +1,24 @@
+"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { ShieldCheck, Users, UserCheck, Lock, PhoneCall, RefreshCw } from "lucide-react";
+import { http, flowLabel } from "@/lib/api";
+
+type Overview = { users: { total:number;active:number;locked:number;admins:number;today:number }; calls:{total:number;done:number;failed:number;pending:number;legacy:number}; methods:{password:number;google:number;facebook:number}; trend:{day:string;count:number}[]; flows:{flow:string;total:number;done:number;failed:number;pending:number}[]; checkedAt:string };
+const fmt = (n:number) => n.toLocaleString("vi-VN");
+export default function AdminOverview() {
+  const [data,setData] = useState<Overview|null>(null), [error,setError] = useState(""), [busy,setBusy] = useState(true);
+  async function load() { setBusy(true); setError(""); try { setData(await http<Overview>("/admin/overview")); } catch(e) { setData(null); setError((e as Error).message); } finally {setBusy(false);} }
+  useEffect(()=>{void load();},[]);
+  if (!data) return <section className="admin-v5"><h1>Quản trị hệ thống</h1>{error?<p className="auth-error">{error}</p>:<p>Đang tải thống kê...</p>}</section>;
+  const max = Math.max(1,...data.trend.map(x=>x.count));
+  const cards = [{label:"Tổng tài khoản",value:data.users.total,sub:`${data.users.today} đăng ký hôm nay`,Icon:Users},{label:"Đang hoạt động",value:data.users.active,sub:`${data.users.admins} tài khoản ADMIN`,Icon:UserCheck},{label:"Đã khóa",value:data.users.locked,sub:"Tài khoản bị hạn chế",Icon:Lock},{label:"Tổng cuộc gọi",value:data.calls.total,sub:`${data.calls.legacy} chưa có chủ sở hữu`,Icon:PhoneCall}];
+  return <section className="admin-v5"><div className="dashboard-hero"><div><p className="hero-eyebrow">VOICE AI / ADMIN CONSOLE</p><h1>Quản trị hệ thống</h1><p className="hero-description">Theo dõi tài khoản, hoạt động và kết quả xử lý AI.</p></div><button className="hero-button secondary" disabled={busy} onClick={()=>void load()}><RefreshCw size={16}/> Làm mới</button></div>
+  {error&&<p className="auth-error">{error}</p>}
+  <div className="av-metrics">{cards.map(({label,value,sub,Icon})=><article className="av-card" key={label}><span className="av-icon"><Icon size={20}/></span><p>{label}</p><strong className="av-value">{fmt(value)}</strong><small>{sub}</small></article>)}</div>
+  <div className="av-grid"><article className="av-card"><h2>Đăng ký trong 30 ngày</h2><p>Ngày theo giờ Việt Nam</p><div className="av-chart" role="img" aria-label="Số tài khoản đăng ký theo ngày">{data.trend.map((x,i)=><div className="av-column" key={x.day} title={`${x.day}: ${x.count} tài khoản`}><div className="av-bar" style={{height:`${x.count/max*100}%`,minHeight:x.count?4:0}}/><span>{i%5===0||i===29?x.day:""}</span></div>)}</div><small>Tổng trong kỳ: {fmt(data.trend.reduce((s,x)=>s+x.count,0))}</small></article>
+  <article className="av-card"><h2>Phương thức đăng nhập</h2><p>Số tài khoản có từng phương thức (có thể trùng nhau)</p>{Object.entries(data.methods).map(([key,n])=><div key={key} className="av-method"><div><span>{({password:"Email / mật khẩu",google:"Google",facebook:"Facebook"} as Record<string,string>)[key]}</span><strong>{fmt(n)}</strong></div><div className="av-track"><span style={{width:`${data.users.total?n/data.users.total*100:0}%`}}/></div></div>)}</article></div>
+  <div className="av-grid"><article className="av-card"><h2>Trạng thái cuộc gọi</h2>{[["Hoàn tất",data.calls.done],["Đang xử lý / chờ",data.calls.pending],["Thất bại",data.calls.failed]].map(([label,n])=><div className="av-line" key={label}><span>{label}</span><strong>{n}</strong></div>)}</article><article className="av-card"><h2>Kết nối hệ thống</h2><div className="av-line"><span>Backend & PostgreSQL</span><span className="av-pill good">Đã phản hồi</span></div><div className="av-line"><span>n8n</span><Link className="av-button" href="/admin/monitoring">Xem giám sát</Link></div><small>Lần cập nhật: {new Date(data.checkedAt).toLocaleString("vi-VN")}</small></article></div>
+  <article className="av-card"><h2>Hiệu suất các luồng phân tích</h2><p>Thống kê bản ghi analyses; không bao gồm Summary nếu được lưu riêng. Tỷ lệ thành công tính trên các bản ghi đã kết thúc.</p><div className="av-scroll"><table><thead><tr><th>Luồng</th><th>Tổng</th><th>Hoàn tất</th><th>Lỗi</th><th>Đang chờ</th><th>Thành công</th></tr></thead><tbody>{data.flows.map(f=><tr key={f.flow}><td>{flowLabel(f.flow)}</td><td>{f.total}</td><td>{f.done}</td><td>{f.failed}</td><td>{f.pending}</td><td>{f.done+f.failed?`${Math.round(f.done/(f.done+f.failed)*100)}%`:"—"}</td></tr>)}</tbody></table>{!data.flows.length&&<p>Chưa có dữ liệu phân tích.</p>}</div></article>
+  <div className="av-actions"><Link className="av-button primary" href="/admin/users"><Users size={16}/> Quản lý tài khoản</Link><Link className="av-button" href="/admin/audit"><ShieldCheck size={16}/> Nhật ký quản trị</Link></div></section>;
+}

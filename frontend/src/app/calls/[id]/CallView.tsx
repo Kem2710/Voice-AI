@@ -1,6 +1,8 @@
 "use client";
 
+import { useVisiblePolling } from "@/lib/use-visible-polling";
 import Link from "next/link";
+import { LoadingSkeleton } from "@/components/UiState";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import {
@@ -8,7 +10,7 @@ import {
 } from "@/components/Badges";
 import {
   API, type Analysis, type CallDetail, asObj, fmtDate, getAnalyses, getCall,
-  latestByFlow, overallStatus,
+  latestByFlow, overallStatus, retryFlow, flowLabel,
 } from "@/lib/api";
 
 const card = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm";
@@ -125,6 +127,8 @@ export default function CallView({ id }: { id: string }) {
   const [call, setCall] = useState<CallDetail | null>(null);
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [error, setError] = useState("");
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState("");
 
   const load = useCallback(() => {
     return Promise.all([getCall(id), getAnalyses(Number(id))])
@@ -144,14 +148,19 @@ export default function CallView({ id }: { id: string }) {
 
   const status = call ? overallStatus(call, analyses) : "PENDING";
   const active = status === "PROCESSING" || status === "PENDING";
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
-  }, [active, load]);
+  useVisiblePolling(load, 3000, active);
+
+  async function retry(flow: string) {
+    if (!call || retrying) return;
+    setRetrying(flow);
+    setRetryError("");
+    try { await retryFlow(call.id, flow); }
+    catch (e) { setRetryError(e instanceof Error ? e.message : "Không thể thử lại."); }
+    finally { await load(); setRetrying(null); }
+  }
 
   if (error) return <p className="text-rose-600">{error}</p>;
-  if (!call) return <p className="text-slate-500">Đang tải...</p>;
+  if (!call) return <LoadingSkeleton label="Đang tải chi tiết cuộc gọi…" />;
 
   return (
     <div className="space-y-6">
@@ -170,8 +179,30 @@ export default function CallView({ id }: { id: string }) {
         <p className="mt-1 text-sm text-slate-500">
           {call.phone ?? "Không có số điện thoại"} · {fmtDate(call.createdAt)}
         </p>
-        <audio controls className="mt-4 w-full" src={`${API}/uploads/${call.audioFilename}`} />
+        <audio crossOrigin="use-credentials" preload="metadata" controls className="mt-4 w-full" src={`${API}/uploads/${encodeURIComponent(call.audioFilename)}`} />
       </div>
+
+      <section className={card}>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Tiến độ phân tích</h2>
+          <button className="rounded-lg border border-slate-200 px-3 py-2 text-sm" onClick={() => void load()}>Làm mới</button>
+        </div>
+        {retryError && <p role="alert" className="mb-3 text-sm text-rose-600">{retryError}</p>}
+        {[
+          ...(call.summaryAttempt || call.summary || call.status !== "DONE" ? [{ flow: "summary", status: call.status, error: call.error }] : []),
+          ...latestByFlow(analyses),
+        ].map(a => (
+          <div key={a.flow} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">{flowLabel(a.flow)}</p>
+              {a.status === "FAILED" && <p className="break-words text-sm text-rose-600">{a.error ?? "Lỗi không rõ"}</p>}
+            </div>
+            <StatusBadge status={a.status} />
+            {a.status === "FAILED" && <button className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white disabled:opacity-50" disabled={retrying !== null} onClick={() => void retry(a.flow)}>{retrying === a.flow ? "Đang gửi..." : "Thử lại"}</button>}
+          </div>
+        ))}
+        <p className="mt-3 text-xs text-slate-500">Luồng không nhận được kết quả sau 10 phút sẽ chuyển sang lỗi. Chỉ thử lại luồng thất bại.</p>
+      </section>
 
       {active && (
         <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">

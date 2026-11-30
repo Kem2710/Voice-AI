@@ -1,3 +1,4 @@
+import { AuthModule } from '../auth/auth.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Call } from '../calls/entities';
@@ -6,7 +7,7 @@ import { AnalysesService } from './analyses.service';
 import { Analysis, Lead, Ticket } from './analysis.entities';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Call, Analysis, Ticket, Lead])],
+  imports: [AuthModule, TypeOrmModule.forFeature([Call, Analysis, Ticket, Lead])],
   controllers: [AnalysesController],
   providers: [AnalysesService],
   exports: [AnalysesService],

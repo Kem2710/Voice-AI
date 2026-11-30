@@ -1,5 +1,62 @@
-node_modules
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment and secrets
 .env
-uploads
-dist
-.next
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Uploaded data and recordings
+uploads/
+/audio/
+*.mp3
+*.wav
+*.m4a
+*.ogg
+
+# Database and backups
+*.dump
+*.sqlite
+*.sqlite3
+*.backup
+*.bak
+*-backup
+*.zip
+*.rar
+*.tar
+*.tar.gz
+
+# Logs
+*.log
+logs/
+
+# Operating system and IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Installation files
+*.deb
+
+# Accidental nested project directories
+/backend/backend/
+/backend/frontend/
+/backend/docs/
+
+# Local deployment state
+/deploy/.v8b-prepared

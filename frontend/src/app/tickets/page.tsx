@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LoadingSkeleton } from "@/components/UiState";
 import { useCallback, useEffect, useState } from "react";
 import { PriorityBadge } from "@/components/Badges";
 import { type Ticket, fmtDate, getTickets, updateTicket } from "@/lib/api";
@@ -16,6 +17,7 @@ export default function TicketsPage() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [tab, setTab] = useState("ALL");
   const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(() => {
     return getTickets()
@@ -25,7 +27,7 @@ export default function TicketsPage() {
       })
       .catch(() => {
         setError("Không kết nối được backend.");
-      });
+      }).finally(() => setLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -38,6 +40,8 @@ export default function TicketsPage() {
   }
 
   const shown = tab === "ALL" ? tickets : tickets.filter((t) => t.status === tab);
+
+  if (!loaded) return <LoadingSkeleton label="Đang tải khiếu nại…" />;
 
   return (
     <div className="space-y-6">

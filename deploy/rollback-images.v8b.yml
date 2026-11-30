@@ -1,0 +1,6 @@
+# Use the exact old local images, rather than a newly pulled latest tag.
+services:
+  postgres:
+    image: cd2-local/postgres:v8b
+  n8n:
+    image: cd2-local/n8n:v8b

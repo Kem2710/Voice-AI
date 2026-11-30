@@ -1,10 +1,11 @@
 import {
-  Column, CreateDateColumn, Entity, JoinColumn, ManyToOne,
+  Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Call } from '../calls/entities';
 
 @Entity('analyses')
+@Index('idx_analyses_call_flow_id', ['callId', 'flow', 'id'])
 export class Analysis {
   @PrimaryGeneratedColumn()
   id: number;
@@ -29,6 +30,9 @@ export class Analysis {
 
   @Column({ type: 'text', nullable: true })
   error: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  finishedAt: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

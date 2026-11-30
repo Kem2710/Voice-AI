@@ -1,12 +1,14 @@
 "use client";
 
+import { useVisiblePolling } from "@/lib/use-visible-polling";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { LoadingSkeleton } from "@/components/UiState";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { CheckCircle2, Flame, Gauge, PhoneCall, Ticket } from "lucide-react";
+import { CheckCircle2, Flame, Gauge, PhoneCall, Ticket, RefreshCw, UploadCloud } from "lucide-react";
 import { StatusBadge } from "@/components/Badges";
 import {
   type Analysis, type Call, type Stats, fmtDate, getAnalyses, getCalls,
@@ -30,12 +32,12 @@ function StatCard({
   icon: React.ElementType; label: string; value: string | number; hint?: string; tone: string;
 }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className="metric-card">
       <div className={`mb-3 flex h-10 w-10 items-center justify-center rounded-xl ${tone}`}>
         <Icon size={20} />
       </div>
-      <p className="text-2xl font-semibold">{value}</p>
-      <p className="text-sm text-slate-500">{label}</p>
+      <p className="metric-label">{label}</p>
+      <p className="metric-value">{value}</p>
       {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
     </div>
   );
@@ -64,8 +66,16 @@ export default function Dashboard() {
     load();
   }, [load]);
 
+  const byCall = useMemo(() => {
+    const grouped = new Map<number, Analysis[]>();
+    for (const a of analyses) { const list = grouped.get(a.callId) ?? []; list.push(a); grouped.set(a.callId,list); }
+    return grouped;
+  }, [analyses]);
+  const active = calls.some(c => overallStatus(c, byCall.get(c.id) ?? []) === "PROCESSING");
+  useVisiblePolling(load, 3000, active);
+
   if (error) return <p className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>;
-  if (!stats) return <p className="text-slate-500">Đang tải...</p>;
+  if (!stats) return <LoadingSkeleton label="Đang tải tổng quan…" />;
 
   const openTickets = stats.tickets
     .filter((t) => t.status !== "RESOLVED")
@@ -82,22 +92,19 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <section className="dashboard-hero">
         <div>
-          <h1 className="text-2xl font-semibold">Tổng quan</h1>
-          <p className="text-sm text-slate-500">Số liệu từ các luồng n8n đã xử lý</p>
+          <p className="hero-eyebrow">VOICE AI / CALL INTELLIGENCE</p>
+          <h1>Tổng quan hoạt động</h1>
+          <p className="hero-description">Theo dõi chất lượng cuộc gọi, cảm xúc khách hàng và kết quả phân tích AI từ một nơi.</p>
         </div>
-        <div className="flex gap-2">
-          <button onClick={load} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50">
-            Làm mới
-          </button>
-          <Link href="/calls" className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700">
-            Tải lên cuộc gọi
-          </Link>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={load} className="hero-button secondary"><RefreshCw size={16} /> Làm mới</button>
+          <Link href="/calls" className="hero-button primary"><UploadCloud size={17} /> Tải lên cuộc gọi</Link>
         </div>
-      </div>
+      </section>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-5 lg:grid-cols-3">
         <StatCard icon={PhoneCall} label="Tổng cuộc gọi" value={stats.calls.total} tone="bg-indigo-100 text-indigo-600" />
         <StatCard icon={CheckCircle2} label="Tỷ lệ hoàn tất" value={`${doneRate}%`} hint={`${stats.calls.failed} cuộc gọi lỗi`} tone="bg-emerald-100 text-emerald-600" />
         <StatCard icon={Gauge} label="Điểm chất lượng TB" value={stats.avgQuality ?? "—"} hint="Thang 100" tone="bg-sky-100 text-sky-600" />
@@ -118,7 +125,7 @@ export default function Dashboard() {
                   <XAxis dataKey="ngay" tickLine={false} axisLine={false} fontSize={12} />
                   <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={12} />
                   <Tooltip />
-                  <Bar dataKey="Cuộc gọi" fill="#6366f1" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Cuộc gọi" fill="#6568ef" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -160,7 +167,7 @@ export default function Dashboard() {
                   <p className="font-medium">#{c.id} · {c.customerName ?? "Khách chưa rõ tên"}</p>
                   <p className="text-xs text-slate-500">{fmtDate(c.createdAt)}</p>
                 </div>
-                <StatusBadge status={overallStatus(c, analyses.filter((a) => a.callId === c.id))} />
+                <StatusBadge status={overallStatus(c, byCall.get(c.id) ?? [])} />
               </Link>
             </li>
           ))}

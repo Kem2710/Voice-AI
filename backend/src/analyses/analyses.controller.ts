@@ -1,8 +1,12 @@
+import { AccessGuard } from '../auth/access.guard';
+import type { AuthRequest } from '../auth/access.guard';
 import {
   Body, Controller, Get, Headers, Param, ParseIntPipe, Patch, Post,
-  Query, UnauthorizedException,
+  Query, UnauthorizedException, UseGuards, Req,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { secretMatches } from '../security/protection';
+import { failureMessage } from '../security/callback-validation';
 import { AnalysesService } from './analyses.service';
 
 @Controller()
@@ -13,14 +17,15 @@ export class AnalysesController {
   ) {}
 
   private check(secret?: string) {
-    if (secret !== this.config.get<string>('WEBHOOK_SECRET')) {
+    if (!secretMatches(this.config.get<string>('WEBHOOK_SECRET'), secret)) {
       throw new UnauthorizedException('Sai webhook secret');
     }
   }
 
   @Get('analyses')
-  list(@Query('callId') callId?: string) {
-    return this.svc.list(callId ? Number(callId) : undefined);
+  @UseGuards(AccessGuard)
+  list(@Req() req: AuthRequest, @Query('callId') callId?: string) {
+    return this.svc.list(req.actor, callId ? Number(callId) : undefined);
   }
 
   @Post('analyses/:id/result')
@@ -40,29 +45,34 @@ export class AnalysesController {
     @Body() body: { error?: string },
   ) {
     this.check(secret);
-    return this.svc.markFailed(id, body.error ?? 'Lỗi không rõ');
+    return this.svc.markFailed(id, failureMessage(body));
   }
 
   @Get('tickets')
-  tickets() {
-    return this.svc.listTickets();
+  @UseGuards(AccessGuard)
+  tickets(@Req() req: AuthRequest) {
+    return this.svc.listTickets(req.actor);
   }
 
   @Patch('tickets/:id')
+  @UseGuards(AccessGuard)
   updateTicket(
+    @Req() req: AuthRequest,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: { status?: string; escalated?: boolean },
   ) {
-    return this.svc.updateTicket(id, body);
+    return this.svc.updateTicket(id, body, req.actor);
   }
 
   @Get('leads')
-  leads() {
-    return this.svc.listLeads();
+  @UseGuards(AccessGuard)
+  leads(@Req() req: AuthRequest) {
+    return this.svc.listLeads(req.actor);
   }
 
   @Get('stats')
-  stats() {
-    return this.svc.stats();
+  @UseGuards(AccessGuard)
+  stats(@Req() req: AuthRequest) {
+    return this.svc.stats(req.actor);
   }
 }

@@ -11,6 +11,8 @@ export type Call = {
   status: "PENDING" | "PROCESSING" | "DONE" | "FAILED";
   error: string | null;
   createdAt: string;
+  summaryAttempt?: number;
+  summaryStartedAt?: string | null;
 };
 
 export type CallDetail = Call & {
@@ -77,9 +79,18 @@ export const FLOWS = [
 
 export const flowLabel = (k: string) => FLOWS.find((f) => f.key === k)?.label ?? k;
 
-async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API}${path}`, { cache: "no-store", ...init });
+export async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API}${path}`, { cache: "no-store", ...init, credentials: "include" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function retryFlow(id: number, flow: string) {
+  const res = await fetch(`${API}/calls/${id}/retry/${encodeURIComponent(flow)}`, { method: "POST", credentials: "include", cache: "no-store" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(typeof body?.message === "string" ? body.message : `HTTP ${res.status}`);
+  }
   return res.json();
 }
 
@@ -98,7 +109,7 @@ export const updateTicket = (id: number, body: { status?: string; escalated?: bo
   });
 
 export async function uploadCall(form: FormData): Promise<Call> {
-  const res = await fetch(`${API}/calls`, { method: "POST", body: form });
+  const res = await fetch(`${API}/calls`, { method: "POST", body: form, credentials: "include" });
   if (!res.ok) throw new Error(`Upload lỗi: HTTP ${res.status}`);
   return res.json();
 }
@@ -106,7 +117,7 @@ export async function uploadCall(form: FormData): Promise<Call> {
 // Mỗi luồng có thể chạy nhiều lần, chỉ lấy lần mới nhất
 export function latestByFlow(list: Analysis[]): Analysis[] {
   const seen = new Map<string, Analysis>();
-  const sorted = [...list].sort((x, y) => +new Date(y.createdAt) - +new Date(x.createdAt));
+  const sorted = [...list].sort((x, y) => y.id - x.id);
   for (const a of sorted) if (!seen.has(a.flow)) seen.set(a.flow, a);
   return [...seen.values()];
 }
@@ -114,13 +125,13 @@ export function latestByFlow(list: Analysis[]): Analysis[] {
 // Trạng thái tổng hợp của một cuộc gọi (gộp cả các luồng phân tích)
 export function overallStatus(call: Call, list: Analysis[]): Call["status"] {
   const latest = latestByFlow(list);
-  if (call.status === "FAILED" || latest.some((a) => a.status === "FAILED")) return "FAILED";
   if (
     call.status === "PENDING" ||
     call.status === "PROCESSING" ||
     latest.some((a) => a.status === "PROCESSING")
   )
     return "PROCESSING";
+  if (call.status === "FAILED" || latest.some((a) => a.status === "FAILED")) return "FAILED";
   return "DONE";
 }
 
@@ -132,3 +143,11 @@ export const fmtDate = (s: string) =>
     hour12: false,
     timeZone: "Asia/Ho_Chi_Minh",
   });
+
+export type DirectoryCall = Pick<Call, "id" | "customerName" | "phone" | "createdAt" | "status" | "summaryAttempt"> & {
+  overallStatus: Call["status"];
+  flows: {flow: string; status: string}[];
+};
+export type CallDirectory = {rows: DirectoryCall[]; total: number; page: number; pageSize: number; active: boolean};
+export const getCallDirectory = (q: string, status: string, page: number, signal?: AbortSignal) =>
+  http<CallDirectory>(`/calls/directory?${new URLSearchParams({q,status,page:String(page)})}`, {signal});
